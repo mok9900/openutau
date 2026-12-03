@@ -9,7 +9,7 @@ using NAudio.Wave;
 using OpenUtau.Core;
 using OpenUtau.Core.Format;
 using OpenUtau.Core.Render;
-using OpenUtau.Core.SignalChain;
+using OpenUtau.Classic;
 using OpenUtau.Core.Ustx;
 using Serilog;
 
@@ -57,14 +57,7 @@ static class Program {
             var errors=parts.Sum(p=>p.phonemes.Count(x=>x.Error));
             Console.WriteLine($"notes={notes} phonemes={phonemes} phoneme_errors={errors}");
             if(errors>0) throw new InvalidOperationException("Phoneme validation failed; no final WAV produced.");
-            var rendering=Task.Run(()=>{
-                var cts=new CancellationTokenSource();
-                var planner=new MixPlanner();
-                var engine=new RenderEngine(project);
-                var mix=engine.RenderMixdown(scheduler,ref cts,wait:true,applyMixFx:false,planner:planner).Item1;
-                WaveFileWriter.CreateWaveFile16(Path.GetFullPath(args[1]),new ExportAdapter(mix));
-                cts.Dispose();
-            });
+            var rendering=PlaybackManager.Inst.RenderMixdown(project,Path.GetFullPath(args[1]));
             context.Until(()=>rendering.IsCompleted,TimeSpan.FromMinutes(25));
             rendering.GetAwaiter().GetResult();
             var path=Path.GetFullPath(args[1]);
