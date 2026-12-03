@@ -35,10 +35,15 @@ static class Program {
             SynchronizationContext.SetSynchronizationContext(context);
             var scheduler=TaskScheduler.FromCurrentSynchronizationContext();
             DocManager.Inst.PostOnUIThread=a=>context.Post(_=>a(),null);
+            Console.WriteLine("stage=initialize_doc");
             DocManager.Inst.Initialize(Thread.CurrentThread,scheduler);
+            Console.WriteLine("stage=initialize_singers");
             SingerManager.Inst.Initialize();
+            Console.WriteLine("stage=initialize_tools");
             ToolsManager.Inst.Initialize();
+            Console.WriteLine("stage=load_project");
             var project=Ustx.Load(Path.GetFullPath(args[0]));
+            Console.WriteLine("stage=activate_project");
             DocManager.Inst.ExecuteCmd(new LoadProjectNotification(project));
             foreach(var t in project.tracks) {
                 if(t.Singer==null || !t.Singer.Found) throw new InvalidOperationException("Singer not found");
@@ -50,6 +55,7 @@ static class Program {
             }
             var parts=project.parts.OfType<UVoicePart>().ToArray();
             if(parts.Length==0) throw new InvalidOperationException("No voice parts");
+            Console.WriteLine("stage=validate");
             project.ValidateFull();
             context.Until(()=>parts.All(p=>p.PhonemesUpToDate && p.phonemes.Count>0),TimeSpan.FromMinutes(5));
             var notes=parts.Sum(p=>p.notes.Count);
@@ -74,13 +80,13 @@ static class Program {
                 if(max<0.001 || rms<0.0001 || !double.IsFinite(rms)) throw new InvalidOperationException("Silent or invalid WAV");
             }
             return 0;
-        } catch(Exception e) { Console.Error.WriteLine(e.GetType().Name+": "+e.Message);return 1; }
+        } catch(Exception e) { Console.Error.WriteLine(Environment.GetEnvironmentVariable("OPENUTAU_DIAGNOSTIC")=="1" ? e.ToString() : e.GetType().Name);return 1; }
         finally { Log.CloseAndFlush(); }
     }
 }
 sealed class SummarySink : Serilog.Core.ILogEventSink {
     // Never log private filenames, lyrics, or URLs in the public Actions log.
     public void Emit(Serilog.Events.LogEvent e) {
-        if(e.Level>=Serilog.Events.LogEventLevel.Error) Console.Error.WriteLine("OpenUtau engine error ("+(e.Exception?.GetType().Name??"no exception")+")");
+        if(e.Level>=Serilog.Events.LogEventLevel.Error) Console.Error.WriteLine(Environment.GetEnvironmentVariable("OPENUTAU_DIAGNOSTIC")=="1" ? e.RenderMessage()+"\n"+e.Exception?.ToString() : "OpenUtau engine error ("+(e.Exception?.GetType().Name??"no exception")+")");
     }
 }
