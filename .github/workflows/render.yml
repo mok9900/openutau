@@ -1,0 +1,91 @@
+name: OpenUtau WORLDLINE-R renderer
+
+on:
+  push:
+    paths:
+      - 'renderer/**'
+      - '.github/workflows/render.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "smoke or private-render"
+        type: choice
+        options: [smoke, private-render]
+        default: smoke
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openutau/OpenUtau
+          ref: '0.1.576'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile pinned official OpenUtau Core renderer
+        shell: pwsh
+        run: |
+          dotnet publish renderer/Renderer.csproj -c Release --no-self-contained -o engine
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer build failed' }
+      - name: Prepare synthetic smoke test
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'smoke' }}
+        run: python renderer/prepare.py engine/Singers work/input.ustx
+      - name: Download authorized private input
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'private-render' }}
+        shell: pwsh
+        env:
+          INPUT_URL: ${{ secrets.OPENUTAU_INPUT_ZIP_URL }}
+          INPUT_SHA: ${{ secrets.OPENUTAU_INPUT_SHA256 }}
+          OUTPUT_URL: ${{ secrets.OPENUTAU_OUTPUT_PUT_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:INPUT_URL -or -not $env:INPUT_SHA -or -not $env:OUTPUT_URL) { throw 'Private input/output secrets are not configured.' }
+          if (-not $env:INPUT_URL.StartsWith('https://') -or -not $env:OUTPUT_URL.StartsWith('https://')) { throw 'HTTPS required' }
+          New-Item -ItemType Directory -Force work | Out-Null
+          try {
+            Invoke-WebRequest -Uri $env:INPUT_URL -OutFile work/private.zip -ErrorAction Stop
+          } catch { throw 'Private input download failed; check secret URL expiry.' }
+          if ((Get-FileHash work/private.zip -Algorithm SHA256).Hash -ne $env:INPUT_SHA) { throw 'Input digest mismatch' }
+          python renderer/prepare.py engine/Singers work/input.ustx work/private.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Private input preparation failed' }
+      - name: Render through OpenUtau WORLDLINE-R
+        shell: pwsh
+        run: |
+          dotnet engine/Renderer.dll work/input.ustx work/output.wav
+          if ($LASTEXITCODE -ne 0) { throw 'OpenUtau rendering failed' }
+      - name: Publish only synthetic test WAV
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'smoke' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-worldline-smoke
+          path: work/output.wav
+          retention-days: 1
+          if-no-files-found: error
+      - name: Transfer private result without public artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'private-render' }}
+        shell: pwsh
+        env:
+          OUTPUT_URL: ${{ secrets.OPENUTAU_OUTPUT_PUT_URL }}
+        run: |
+          try {
+            Invoke-WebRequest -Method Put -Uri $env:OUTPUT_URL -InFile work/output.wav -ContentType 'audio/wav' -ErrorAction Stop | Out-Null
+          } catch { throw 'Private output upload failed' }
+      - name: Clean transient files
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force engine/Singers,engine/Cache,work -ErrorAction SilentlyContinue
