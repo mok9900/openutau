@@ -1,0 +1,61 @@
+name: OpenUtau Windows engine verification
+
+on:
+  push:
+    paths:
+      - '.github/workflows/openutau.yml'
+      - 'scripts/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: openutau/OpenUtau
+          ref: '0.1.576'
+          persist-credentials: false
+          path: upstream
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+            10.0.x
+      - name: Check official source and run core tests
+        working-directory: upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git rev-parse HEAD
+          dotnet restore OpenUtau -r win-x64
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+          dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'Official core tests failed' }
+      - name: Run official headless UI tests
+        working-directory: upstream
+        shell: pwsh
+        run: |
+          dotnet run --project OpenUtau.UiTest/OpenUtau.UiTest.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'Official UI tests failed' }
+      - name: Verify official portable release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'OpenUtau-win-x64.zip'
+          Invoke-WebRequest 'https://github.com/openutau/OpenUtau/releases/download/0.1.576/OpenUtau-win-x64.zip' -OutFile $zip
+          Get-FileHash $zip -Algorithm SHA256
+          $dir = Join-Path $env:RUNNER_TEMP 'OpenUtau'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $exe = Get-ChildItem $dir -Filter OpenUtau.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'Portable executable missing' }
+          $core = Get-ChildItem $dir -Filter OpenUtau.Core.dll -Recurse | Select-Object -First 1
+          if (-not $core) { throw 'OpenUtau.Core.dll missing' }
+          $exe.VersionInfo | Select-Object ProductVersion,FileVersion
+          Get-ChildItem $dir -Recurse -File | Where-Object { $_.Name -match 'worldline|OpenUtau.Plugin.Builtin' } | Select-Object Name,Length
+          'Official OpenUtau release and core test verification completed.' >> $env:GITHUB_STEP_SUMMARY
