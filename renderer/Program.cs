@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NAudio.Wave;
@@ -62,6 +63,20 @@ static class Program {
             var phonemes=parts.Sum(p=>p.phonemes.Count);
             var errors=parts.Sum(p=>p.phonemes.Count(x=>x.Error));
             Console.WriteLine($"notes={notes} phonemes={phonemes} phoneme_errors={errors}");
+            var auditPath=Environment.GetEnvironmentVariable("OPENUTAU_NOTE_AUDIT");
+            if(!string.IsNullOrWhiteSpace(auditPath)) {
+                var noteAudit=parts.SelectMany((p,partIndex)=>p.notes.Select((n,noteIndex)=>new {
+                    id=$"{partIndex}:{noteIndex}", track=p.trackNo, part=partIndex,
+                    lyric=n.lyric, start_ms=n.PositionMs, end_ms=n.EndMs, tone=n.tone,
+                    extension=n.Extends!=null, note_error=n.Error, overlap=n.OverlapError,
+                    phones=p.phonemes.Where(x=>ReferenceEquals(x.Parent,n)).Select(x=>new {
+                        raw=x.rawPhoneme, mapped=x.phonemeMapped, start_ms=x.PositionMs,
+                        duration_ms=x.DurationMs, preutter_ms=x.preutter, overlap_ms=x.overlap, error=x.Error
+                    }).ToArray()
+                })).ToArray();
+                File.WriteAllText(Path.GetFullPath(auditPath),JsonSerializer.Serialize(noteAudit));
+                Console.WriteLine($"note_audit_records={noteAudit.Length}");
+            }
             if(errors>0) throw new InvalidOperationException("Phoneme validation failed; no final WAV produced.");
             var rendering=PlaybackManager.Inst.RenderMixdown(project,Path.GetFullPath(args[1]));
             context.Until(()=>rendering.IsCompleted,TimeSpan.FromMinutes(25));

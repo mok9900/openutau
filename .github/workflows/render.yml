@@ -63,10 +63,27 @@ jobs:
           python renderer/prepare.py engine/Singers work/input.ustx work/private.zip
           if ($LASTEXITCODE -ne 0) { throw 'Private input preparation failed' }
       - name: Render through OpenUtau WORLDLINE-R
+        env:
+          OPENUTAU_NOTE_AUDIT: work/note-audit.json
         shell: pwsh
         run: |
           dotnet engine/Renderer.dll work/input.ustx work/output.wav
           if ($LASTEXITCODE -ne 0) { throw 'OpenUtau rendering failed' }
+      - name: Acoustic review of private vocal
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'private-render' }}
+        shell: pwsh
+        run: |
+          python -m pip install faster-whisper==1.2.1
+          if ($LASTEXITCODE -ne 0) { throw 'ASR installation failed' }
+          $ref = Get-ChildItem work/private_inputs -Filter approved_lyrics.txt -File -Recurse | Select-Object -First 1
+          if ($ref) {
+            python renderer/pronunciation_audit.py work/note-audit.json work/output.wav work/review --approved-lyrics $ref.FullName
+          } else {
+            python renderer/pronunciation_audit.py work/note-audit.json work/output.wav work/review
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Acoustic review failed' }
+          # Candidate output is not a final pronunciation approval.
+          'Private candidate rendered. Acoustic screening is not human listening approval.' >> $env:GITHUB_STEP_SUMMARY
       - name: Publish only synthetic test WAV
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'smoke' }}
         uses: actions/upload-artifact@v4
