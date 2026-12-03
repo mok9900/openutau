@@ -1,0 +1,69 @@
+name: OpenUtau Linux portable engine
+on:
+  push:
+    paths:
+      - '.github/workflows/linux-engine.yml'
+      - 'renderer/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openutau/OpenUtau
+          ref: '0.1.576'
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Publish self-contained official OpenUtau Core and renderer
+        run: |
+          set -euo pipefail
+          dotnet publish renderer/Renderer.csproj -r linux-x64 -c Release --self-contained true -o engine -p:DebugType=None -p:DebugSymbols=false -p:WarningLevel=0
+          test -f engine/libworldline.so
+          # GPU-only inference libraries are unnecessary for classic WORLDLINE-R.
+          find engine -type f \( -iname '*providers_cuda*' -o -iname '*providers_tensorrt*' -o -iname '*.pdb' \) -delete
+          chmod +x engine/Renderer
+          ldd engine/libworldline.so
+          du -sh engine
+      - name: Pack engine only; no private audio or voicebank
+        run: |
+          tar -C engine -czf openutau-linux-x64.tar.gz .
+          sha256sum openutau-linux-x64.tar.gz > openutau-linux-x64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openutau-linux-x64-engine
+          path: |
+            openutau-linux-x64.tar.gz
+            openutau-linux-x64.tar.gz.sha256
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Verify actual WORLDLINE-R with a synthetic voicebank
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/openutau-data
+          XDG_CACHE_HOME: ${{ runner.temp }}/openutau-cache
+        run: |
+          set -euo pipefail
+          python renderer/prepare.py "$XDG_DATA_HOME/OpenUtau/Singers" work/input.ustx
+          ./engine/Renderer work/input.ustx work/output.wav
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: linux-synthetic-smoke
+          path: work/output.wav
+          retention-days: 1
+          if-no-files-found: error
