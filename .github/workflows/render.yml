@@ -19,7 +19,7 @@ permissions:
 jobs:
   render:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +101,18 @@ jobs:
           try {
             Invoke-WebRequest -Method Put -Uri $env:OUTPUT_URL -InFile work/output.wav -ContentType 'audio/wav' -ErrorAction Stop | Out-Null
           } catch { throw 'Private output upload failed' }
+      - name: Transfer pronunciation report privately
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'private-render' }}
+        shell: pwsh
+        env:
+          REVIEW_URL: ${{ secrets.OPENUTAU_REVIEW_PUT_URL }}
+        run: |
+          if (-not $env:REVIEW_URL) { throw 'Private report destination is not configured; pronunciation review cannot be retained.' }
+          if (-not $env:REVIEW_URL.StartsWith('https://')) { throw 'HTTPS report destination required' }
+          Compress-Archive -LiteralPath work/review,work/note-audit.json -DestinationPath work/review.zip
+          try {
+            Invoke-WebRequest -Method Put -Uri $env:REVIEW_URL -InFile work/review.zip -ContentType 'application/zip' -ErrorAction Stop | Out-Null
+          } catch { throw 'Private review upload failed' }
       - name: Clean transient files
         if: always()
         shell: pwsh

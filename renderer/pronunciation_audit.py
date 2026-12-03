@@ -61,8 +61,8 @@ def windows(notes):
 
 def read_audio_clip(wav,out,start,end,tempo):
     subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y',
-                    '-ss',f'{max(0,start)/1000:.4f}','-i',str(wav),
-                    '-t',f'{max(1,end-max(0,start))/1000:.4f}',
+                    '-ss',f'{max(0,start)/1000:.4f}',
+                    '-t',f'{max(1,end-max(0,start))/1000:.4f}','-i',str(wav),
                     '-af',f'atempo={tempo}','-ac','1','-ar','16000',str(out)],
                     check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
